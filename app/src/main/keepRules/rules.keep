@@ -1,0 +1,10 @@
+# Add project specific R8 rules here.
+# AGP will combine all keep rule files in src/main/keepRules to pass to R8
+#
+# For more details, see
+#   https://d.android.com/r/tools/r8/keep-rules
+
+# Keep ColorScheme color fields and names for reflection in PropagateImeColors
+-keepclassmembers class androidx.compose.material3.ColorScheme {
+    private final long *;
+}
