@@ -4,7 +4,24 @@
 # For more details, see
 #   https://d.android.com/r/tools/r8/keep-rules
 
-# Keep ColorScheme color fields and names for reflection in PropagateImeColors
+# Keep ColorScheme color fields and names for reflection in ImeColors
 -keepclassmembers class androidx.compose.material3.ColorScheme {
     private final long *;
+}
+
+# Keep Typography TextStyle fields and names for reflection in ImeFontProvider
+-keepclassmembers class androidx.compose.material3.Typography {
+    private final androidx.compose.ui.text.TextStyle *;
+}
+
+# Keep internal Compose Font classes and fields for reflection in ImeFontProvider
+-keep class androidx.compose.ui.text.font.AndroidFileFont {
+    private final java.io.File file;
+}
+-keep class androidx.compose.ui.text.font.AndroidAssetFont {
+    private final android.content.res.AssetManager assetManager;
+    private final java.lang.String path;
+}
+-keep class androidx.compose.ui.text.font.AndroidFileDescriptorFont {
+    private final android.os.ParcelFileDescriptor fileDescriptor;
 }

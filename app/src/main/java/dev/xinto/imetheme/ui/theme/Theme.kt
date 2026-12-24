@@ -15,6 +15,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
@@ -25,6 +26,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.core.content.getSystemService
 import dev.xinto.imetheme.ui.theme.color.BlueberryBlueDark
 import dev.xinto.imetheme.ui.theme.color.BlueberryBlueLight
@@ -310,7 +312,7 @@ enum class ThemeTransitionSpec(val label: String) {
 }
 
 @Composable
-private fun ColorScheme.animate(animationSpec: FiniteAnimationSpec<Color>, ): ColorScheme {
+private fun ColorScheme.animate(animationSpec: FiniteAnimationSpec<Color>): ColorScheme {
 
     @Composable
     fun Color.animated(): Color = animateColorAsState(
@@ -378,6 +380,7 @@ fun IMEThemeTestTheme(
     motionScheme: MotionScheme = MotionScheme.standard(),
     transitionSpec: ThemeTransitionSpec = ThemeTransitionSpec.None,
     customTransitionSpec: CustomTransitionSpec = CustomTransitionSpec(),
+    fontFamily: FontFamily? = null,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -400,11 +403,18 @@ fun IMEThemeTestTheme(
     } else {
         targetColorScheme
     }
+    val typography = remember(fontFamily) {
+        if (fontFamily != null) {
+            Typography(fontFamily = fontFamily)
+        } else {
+            DefaultAppTypography
+        }
+    }
 
     MaterialTheme(
         colorScheme = colorScheme,
         motionScheme = motionScheme,
-        typography = Typography,
+        typography = typography,
         content = content,
     )
 }

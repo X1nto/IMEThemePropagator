@@ -2,11 +2,15 @@ package dev.xinto.imetheme
 
 import android.graphics.Color.argb
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -44,20 +49,25 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import dev.xinto.imetheme.ime.PropagateImeColors
+import dev.xinto.imetheme.ime.PropagateImeTheme
 import dev.xinto.imetheme.ui.theme.AppTheme
+import dev.xinto.imetheme.ui.theme.CaveatFontFamily
 import dev.xinto.imetheme.ui.theme.CustomEasing
 import dev.xinto.imetheme.ui.theme.CustomSpecType
 import dev.xinto.imetheme.ui.theme.CustomTransitionSpec
 import dev.xinto.imetheme.ui.theme.IMEThemeTestTheme
+import dev.xinto.imetheme.ui.theme.JetBrainsMonoFontFamily
 import dev.xinto.imetheme.ui.theme.ThemeContrast
 import dev.xinto.imetheme.ui.theme.ThemeContrastMode
 import dev.xinto.imetheme.ui.theme.ThemeMode
@@ -65,8 +75,26 @@ import dev.xinto.imetheme.ui.theme.ThemeTransitionSpec
 import dev.xinto.imetheme.ui.theme.isDarkTheme
 import dev.xinto.imetheme.ui.theme.resolve
 import dev.xinto.imetheme.ui.theme.toColorScheme
+import java.io.File
+import java.io.IOException
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private sealed class FontOption(open val label: String) {
+    data object System : FontOption("System")
+    data object Serif : FontOption("Serif")
+    data object Monospace : FontOption("Monospace")
+    data object JetBrainsMono : FontOption("JetBrains Mono")
+    data object Caveat : FontOption("Caveat")
+
+    data class Custom(
+        override val label: String,
+        val file: File,
+    ) : FontOption(label)
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,8 +108,35 @@ class MainActivity : ComponentActivity() {
             var customTransitionSpec by rememberSaveable(stateSaver = CustomTransitionSpec.Saver) {
                 mutableStateOf(CustomTransitionSpec())
             }
+            var selectedFont by remember { mutableStateOf<FontOption>(FontOption.System) }
+            var customFonts by remember { mutableStateOf<List<FontOption.Custom>>(emptyList()) }
+            val scope = rememberCoroutineScope()
+            val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                if (uri != null) {
+                    scope.launch {
+                        val picked = copyFontFromUri(uri)
+                        if (picked != null) {
+                            if (customFonts.none { it.file == picked.file }) {
+                                customFonts = customFonts + picked
+                            }
+                            selectedFont = picked
+                        }
+                    }
+                }
+            }
+
             val isDarkTheme = selectedThemeMode.isDarkTheme()
             val contrast = selectedContrastMode.resolve()
+            val fontFamily = remember(selectedFont) {
+                when (val font = selectedFont) {
+                    FontOption.System -> null
+                    FontOption.Serif -> FontFamily.Serif
+                    FontOption.Monospace -> FontFamily.Monospace
+                    FontOption.JetBrainsMono -> JetBrainsMonoFontFamily
+                    FontOption.Caveat -> CaveatFontFamily
+                    is FontOption.Custom -> FontFamily(Font(font.file))
+                }
+            }
 
             SideEffect(isDarkTheme) {
                 val systemBarStyle = SystemBarStyle.auto(
@@ -103,8 +158,9 @@ class MainActivity : ComponentActivity() {
                 contrast = contrast,
                 transitionSpec = selectedTransitionSpec,
                 customTransitionSpec = customTransitionSpec,
+                fontFamily = fontFamily,
             ) {
-                PropagateImeColors(isDark = isDarkTheme) {
+                PropagateImeTheme(isDark = isDarkTheme) {
                     MainScreen(
                         modifier = Modifier.fillMaxSize(),
                         selectedTheme = selectedTheme,
@@ -113,6 +169,20 @@ class MainActivity : ComponentActivity() {
                         onSelectThemeMode = { selectedThemeMode = it },
                         selectedContrastMode = selectedContrastMode,
                         onSelectContrastMode = { selectedContrastMode = it },
+                        selectedFont = selectedFont,
+                        customFonts = customFonts,
+                        onSelectFont = { selectedFont = it },
+                        onPickFont = {
+                            fontPicker.launch(
+                                arrayOf(
+                                    "font/ttf",
+                                    "font/otf",
+                                    "application/x-font-ttf",
+                                    "application/x-font-otf",
+                                    "application/octet-stream",
+                                ),
+                            )
+                        },
                         selectedTransitionSpec = selectedTransitionSpec,
                         onSelectTransitionSpec = { selectedTransitionSpec = it },
                         customTransitionSpec = customTransitionSpec,
@@ -121,6 +191,48 @@ class MainActivity : ComponentActivity() {
                         contrast = contrast,
                     )
                 }
+            }
+        }
+    }
+
+    private suspend fun copyFontFromUri(uri: Uri): FontOption.Custom? {
+        return withContext(Dispatchers.IO) {
+            val cursor = contentResolver.query(
+                /* uri = */ uri,
+                /* projection = */ arrayOf(OpenableColumns.DISPLAY_NAME),
+                /* selection = */ null,
+                /* selectionArgs = */ null,
+                /* sortOrder = */ null
+            )
+            val displayName = cursor?.use { cursor ->
+                if (!cursor.moveToFirst())
+                    return@use null
+
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) {
+                    cursor.getString(index)
+                } else {
+                    null
+                }
+            }?.substringBeforeLast('.') ?: "Custom"
+
+            val input = contentResolver.openInputStream(uri)
+                ?: return@withContext null
+
+            val dir = File(cacheDir, "picked_fonts").apply {
+                mkdirs()
+            }
+            val file = File(dir, "${displayName}_${uri.toString().hashCode()}.font")
+            try {
+                input.use { src ->
+                    file.outputStream().use { dst ->
+                        src.copyTo(dst)
+                    }
+                }
+                FontOption.Custom(label = displayName, file = file)
+            } catch (_: IOException) {
+                file.delete()
+                null
             }
         }
     }
@@ -135,6 +247,10 @@ private fun MainScreen(
     onSelectThemeMode: (ThemeMode) -> Unit,
     selectedContrastMode: ThemeContrastMode,
     onSelectContrastMode: (ThemeContrastMode) -> Unit,
+    selectedFont: FontOption,
+    customFonts: List<FontOption.Custom>,
+    onSelectFont: (FontOption) -> Unit,
+    onPickFont: () -> Unit,
     selectedTransitionSpec: ThemeTransitionSpec,
     onSelectTransitionSpec: (ThemeTransitionSpec) -> Unit,
     customTransitionSpec: CustomTransitionSpec,
@@ -238,6 +354,84 @@ private fun MainScreen(
                             onClick = { onSelectContrastMode(contrastMode) },
                             enabled = selectedTheme != AppTheme.Dynamic,
                             label = { Text(contrastMode.label) },
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Font",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Built-in",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        listOf(
+                            FontOption.System,
+                            FontOption.Serif,
+                            FontOption.Monospace,
+                        ).forEach { font ->
+                            FilterChip(
+                                selected = selectedFont == font,
+                                onClick = { onSelectFont(font) },
+                                label = { Text(font.label) },
+                            )
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Bundled",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        listOf(
+                            FontOption.JetBrainsMono,
+                            FontOption.Caveat,
+                        ).forEach { font ->
+                            FilterChip(
+                                selected = selectedFont == font,
+                                onClick = { onSelectFont(font) },
+                                label = { Text(font.label) },
+                            )
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "File",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        customFonts.forEach { font ->
+                            FilterChip(
+                                selected = selectedFont == font,
+                                onClick = { onSelectFont(font) },
+                                label = { Text(font.label) },
+                            )
+                        }
+                        AssistChip(
+                            onClick = onPickFont,
+                            label = { Text("Pick .ttf/.otf") },
                         )
                     }
                 }
@@ -435,6 +629,10 @@ private fun MainScreenLightPreview() {
             onSelectThemeMode = {},
             selectedContrastMode = ThemeContrastMode.System,
             onSelectContrastMode = {},
+            selectedFont = FontOption.System,
+            customFonts = emptyList(),
+            onSelectFont = {},
+            onPickFont = {},
             selectedTransitionSpec = ThemeTransitionSpec.Default,
             onSelectTransitionSpec = {},
             customTransitionSpec = CustomTransitionSpec(),
@@ -459,6 +657,10 @@ private fun MainScreenDarkPreview() {
             onSelectThemeMode = {},
             selectedContrastMode = ThemeContrastMode.System,
             onSelectContrastMode = {},
+            selectedFont = FontOption.System,
+            customFonts = emptyList(),
+            onSelectFont = {},
+            onPickFont = {},
             selectedTransitionSpec = ThemeTransitionSpec.Custom,
             onSelectTransitionSpec = {},
             customTransitionSpec = CustomTransitionSpec(),
